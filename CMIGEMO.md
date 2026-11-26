@@ -20,6 +20,7 @@ own terms; look here for the correspondence.
 | `dict/sdict.rs` | `stree.c` |
 | `dict/text.rs`  | `mtree_load` in `mtree.c` |
 | `io.rs`         | `ioreader_*.c` |
+| `main.rs`       | `src/main.c` (the `cmigemo` command); `-r/--rust` and `-c/--cmigemo` are new |
 | `migemo.rs`     | `migemo.c`; `tests/migemo.rs` is from `test/migemo.c` |
 | `pattern.rs`    | `rxgen.c`; its tests are from `test/rxgen.c` |
 
@@ -40,8 +41,8 @@ own terms; look here for the correspondence.
 - **Character classes.** cmigemo escapes inside `[…]` with the same set as
   outside, which breaks some classes: `+ - .` give `[\+-\.]`, a range that
   also matches `,`, and in POSIX ERE, Emacs and Vim the `\` adds a literal
-  backslash. rsmigemo has a separate `Syntax::class_escape`. With the
-  default and Emacs syntax nothing is escaped in a class and `\ ] ^ -` are
+  backslash. rsmigemo has a separate `Syntax::class_escape`. With
+  cmigemo's default and Emacs syntax nothing is escaped in a class and `\ ] ^ -` are
   written outside it (`([+.]|-)`). With Vim only `\ ] ^ -` are escaped
   (`[+\-.]`). Patterns without ASCII symbols in a class are the same.
 - **Conversion-table `REMAIN`.** A `REMAIN` must be shorter than its key,
@@ -51,3 +52,11 @@ own terms; look here for the correspondence.
 - **sdict byte order.** rsmigemo reads and writes little-endian. cmigemo
   uses the native byte order, which is little-endian on every platform it
   ships on, so the files are the same.
+- **Command line.** An argument that is not an option is an error (cmigemo
+  ignores it, so a forgotten `-w` started the interactive prompt), and
+  `--sdict` rejects a text dictionary. Explicit dictionary paths are opened
+  as given instead of being checked for a regular file first, so pipes such
+  as `<(zcat dict.gz)` work. The default syntax is the `regex` crate's
+  (`-r`); `-c/--cmigemo` gives cmigemo's default. With several syntax flags
+  the last one wins, where cmigemo prefers `-v`, then `-e`. Long options
+  also take their value after `=` (`--dict=FILE`), as with Cargo.
