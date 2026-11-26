@@ -13,6 +13,12 @@ keywords = ["migemo", "japanese", "romaji", "regex", "search"]
 categories = ["text-processing", "internationalization"]
 exclude = ["DESIGN.md", "scripts/"]
 
+# The command keeps the project name: `cargo install migemo` installs
+# `rsmigemo`, next to cmigemo's `cmigemo`.
+[[bin]]
+name = "rsmigemo"
+path = "src/main.rs"
+
 [features]
 default = ["embedded-tables"]
 # Compile the four conversion tables (roma2hira, hira2kata, han2zen, zen2han) into the library.
