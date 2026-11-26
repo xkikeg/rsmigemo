@@ -104,6 +104,32 @@ fn save_and_load_sdict() {
 }
 
 #[test]
+fn strict_rejects_malformed_files() {
+    let dir = TempDir::new("strict");
+    // A word with a NUL: dropped leniently, an error strictly.
+    let dict = dir.write("migemo-dict", "あか\t赤\tx\0y\n");
+    let dict = dict.to_str().unwrap();
+    assert!(stdout(&["-d", dict, "-c", "-w", "aka"], "").starts_with("(赤|aka|"));
+    let err = stderr(&["--strict", "-d", dict, "-w", "aka"]);
+    assert!(err.contains("line contains a NUL character"), "{err}");
+
+    // An sdict with a byte after the words: ignored leniently, an error
+    // strictly.
+    let sdict = dir.path().join("migemo-sdict");
+    let sdict = sdict.to_str().unwrap();
+    stdout(&["-d", FIXTURE, "--save", sdict], "");
+    let mut bytes = std::fs::read(sdict).unwrap();
+    bytes.push(0);
+    std::fs::write(sdict, bytes).unwrap();
+    assert_eq!(
+        stdout(&["--sdict", sdict, "-w", "ak"], ""),
+        format!("{RUST}\n")
+    );
+    let err = stderr(&["--strict", "--sdict", sdict, "-w", "ak"]);
+    assert!(err.contains("trailing data after the words"), "{err}");
+}
+
+#[test]
 fn subdict_is_merged() {
     let dir = TempDir::new("subdict");
     let sub = dir.write("sub-dict", "あお\t青\n");
