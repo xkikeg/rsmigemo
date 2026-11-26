@@ -16,6 +16,8 @@ own terms; look here for the correspondence.
 | `encoding.rs`   | `charset.c` (`charset_detect_buf`)        |
 | `syntax.rs`     | `migemo_set_operator`, `migemo_set_escape_chars` in `migemo.c` |
 | `convert.rs`    | `romaji.c`; its tests are from `test/romaji.c` |
+| `dict/mod.rs`   | `mtree.c`; the trie layout is `stree.c`'s (`stree_fill_mnode`) |
+| `dict/text.rs`  | `mtree_load` in `mtree.c` |
 | `io.rs`         | `ioreader_*.c` |
 | `pattern.rs`    | `rxgen.c`; its tests are from `test/rxgen.c` |
 
@@ -29,6 +31,10 @@ own terms; look here for the correspondence.
 - **EUC-JP.** Six JIS X 0208 codes (`〜‖−¢£¬`) decode to their JIS forms,
   as with glibc `iconv`, not to the Microsoft forms the WHATWG decoder uses.
   cmigemo converts nothing: it matches the bytes as they are.
+- **Dictionary whitespace.** Whitespace at the end of a reading or a word
+  in a text dictionary is dropped, as at the start. cmigemo keeps it, so a
+  word written `烏賊 ` only matches before a space. The standard dictionary
+  has none.
 - **Character classes.** cmigemo escapes inside `[…]` with the same set as
   outside, which breaks some classes: `+ - .` give `[\+-\.]`, a range that
   also matches `,`, and in POSIX ERE, Emacs and Vim the `\` adds a literal
