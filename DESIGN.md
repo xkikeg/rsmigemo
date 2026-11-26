@@ -100,7 +100,7 @@ let migemo = Migemo::builder()
     .dictionary_file("migemo-dict")?          // can be repeated (subdicts, -s)
     .dictionary_file("user-dict")?
     .table_file(TableKind::Roma2Hira, "roma2hira.dat")?   // strict
-    .table(TableKind::Han2Zen, ConversionTable::new())    // disable one
+    .table(TableKind::Han2Zen, ConversionTable::empty())  // disable one
     .sibling_tables("migemo-dict")?           // lenient, like Migemo::open
     .syntax(Syntax::vim().without_newline())
     .build();                                 // unset tables → built-in
