@@ -37,6 +37,10 @@ impl TableKind {
             TableKind::Zen2Han => "zen2han.dat",
         }
     }
+
+    pub(crate) const fn index(self) -> usize {
+        self as usize
+    }
 }
 
 /// A prefix table that rewrites strings, such as `kya` → `きゃ`.
@@ -77,15 +81,9 @@ impl Node {
     }
 }
 
-impl Default for ConversionTable {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl ConversionTable {
-    /// An empty table.
-    pub fn new() -> Self {
+    /// An empty table, which converts nothing.
+    pub fn empty() -> Self {
         ConversionTable {
             nodes: vec![Node::new('\0')],
         }
@@ -120,7 +118,7 @@ impl ConversionTable {
     /// Parse up to the first malformed line, returning the entries before it
     /// along with the error. Lenient loading reads tables this way.
     pub(crate) fn parse_partial(text: &str) -> (Self, Option<Error>) {
-        let mut table = Self::new();
+        let mut table = Self::empty();
         for (i, line) in text.lines().enumerate() {
             let result = parse_line(line).and_then(|entry| match entry {
                 Some(e) => table.insert(e.key, e.value, e.remain),
@@ -397,12 +395,12 @@ mod tests {
     fn passthrough_and_empty_table() {
         let t = ConversionTable::parse("a\tあ\n").unwrap();
         check(&t, "x1a", &["x1あ"]);
-        assert!(ConversionTable::new().convert_all("ka").is_empty());
+        assert!(ConversionTable::empty().convert_all("ka").is_empty());
     }
 
     #[test]
     fn remain_must_be_shorter() {
-        let mut t = ConversionTable::new();
+        let mut t = ConversionTable::empty();
         assert_eq!(t.insert("kk", "っ", Some("k")), Ok(()));
         for (key, remain) in [("a", "a"), ("a", "b"), ("ab", "cd"), ("a", "bc")] {
             assert_eq!(

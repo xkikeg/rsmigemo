@@ -278,12 +278,23 @@ impl DictionaryBuilder {
         path: impl AsRef<Path>,
         encoding: Option<Encoding>,
     ) -> Result<&mut Self> {
-        let path = path.as_ref();
-        match read_dict_file(path, encoding)?.0 {
+        self.add_file_detect(path.as_ref(), encoding)?;
+        Ok(self)
+    }
+
+    /// Like [`add_from_file`](Self::add_from_file), returning the encoding
+    /// the file was read in.
+    pub(crate) fn add_file_detect(
+        &mut self,
+        path: &Path,
+        encoding: Option<Encoding>,
+    ) -> Result<Encoding> {
+        let (file, encoding) = read_dict_file(path, encoding)?;
+        match file {
             DictFile::Static(dict) => self.add_dictionary(&dict),
             DictFile::Text(text) => self.add_from_text(&text).map_err(|e| e.with_path(path))?,
         };
-        Ok(self)
+        Ok(encoding)
     }
 
     /// Add every entry of an existing dictionary.
