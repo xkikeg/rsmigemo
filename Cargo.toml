@@ -20,5 +20,6 @@ embedded-tables = []
 
 [dependencies]
 encoding_rs = "0.8"
+nonmax = { version = "0.5", default-features = false }
 # `union` keeps a SmallVec of two edges as small as a Vec (24 bytes).
 smallvec = { version = "1", features = ["union"] }
