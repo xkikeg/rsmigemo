@@ -111,7 +111,7 @@ let dict = Dictionary::from_sdict(&std::fs::read("out.sdict")?)?;
 
 // Per-call syntax override; optional compiled regex
 let p = migemo.query_with("aka", &Syntax::rust_regex());
-#[cfg(feature = "regex")] let re: regex::Regex = migemo.regex("aka")?;
+#[cfg(feature = "regex")] let re: regex::Regex = migemo.regex("aka");
 ```
 
 ### Types
@@ -287,19 +287,20 @@ pub struct Syntax {
     pub class_escape: EscapeSet,        // none
 }
 ```
-The comments give the values of `Syntax::cmigemo()`. There is no `Default`: no
-flavor is an obvious default, so callers name one. `EscapeSet` holds ASCII
+The comments give the values of `Syntax::cmigemo()`. `Syntax::default()` is
+`rust_regex()`, the flavor a Rust caller most likely compiles with; the other
+presets are written as changes to it. `EscapeSet` holds ASCII
 punctuation and space only (a `u128` bit set); letters, digits and control
 characters cannot be escaped. Inside a class, `class_escape` applies instead,
 because flavors differ there: Vim escapes only `\ ] ^ -`, and POSIX ERE and
 Emacs cannot escape at all. Any of `\ ] ^ -` not in `class_escape` is written
 outside the class as its own alternative.
 
-Presets: `Syntax::cmigemo()` (the command's default), `vim()`, `emacs()`, each with
-`.with_newline(bool)` matching `-n`, and `rust_regex()`. The last escapes all
-regex metacharacters (`\.+*?()|[]{}^$#&-~`), so the result is always valid
-for the `regex` crate. cmigemo's default leaves `?|()[]{}` in dictionary words
-unescaped.
+Presets: `Syntax::rust_regex()` (the default), `cmigemo()` (the cmigemo
+command's default), `vim()` and `emacs()`, each with `.without_newline()`
+matching `-n`. `rust_regex()` escapes the regex crate's metacharacters
+(`\.+*?()|[]{}^$`, and `\ ] ^ - [` in a class), so the result always compiles.
+cmigemo's default leaves `?|()[]{}` in dictionary words unescaped.
 
 ### Query pipeline (`Migemo::query`, ≙ `migemo_query`)
 

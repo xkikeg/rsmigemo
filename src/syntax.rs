@@ -34,7 +34,35 @@ pub struct Syntax {
     pub class_escape: EscapeSet,
 }
 
+impl Default for Syntax {
+    /// [`Syntax::rust_regex()`].
+    fn default() -> Self {
+        Syntax::rust_regex()
+    }
+}
+
 impl Syntax {
+    /// The [`regex`](https://docs.rs/regex) crate, and the default: `|`,
+    /// `(?:…)`, `[…]`, and no newline pattern. See its
+    /// [syntax](https://docs.rs/regex/latest/regex/#syntax).
+    ///
+    /// Outside a class, the metacharacters `\.+*?()|[]{}^$` are escaped.
+    /// Inside one, [`EscapeSet::CLASS_SPECIAL`] and `[`, which would open a
+    /// nested class. The class set operators `&&`, `--` and `~~` need no
+    /// escaping: a class holds each character once, and `-` is escaped.
+    pub fn rust_regex() -> Self {
+        Syntax {
+            or: "|".into(),
+            group_open: "(?:".into(),
+            group_close: ")".into(),
+            class_open: "[".into(),
+            class_close: "]".into(),
+            newline: "".into(),
+            escape: EscapeSet::new(r"\.+*?()|[]{}^$"),
+            class_escape: EscapeSet::new(r"\[^-]"),
+        }
+    }
+
     /// The syntax of the `cmigemo` command with no options: `|`, `(…)`,
     /// `[…]`, no newline pattern, and [`EscapeSet::cmigemo()`].
     ///
@@ -47,14 +75,10 @@ impl Syntax {
     /// preset that matches your regex engine.
     pub fn cmigemo() -> Self {
         Syntax {
-            or: "|".into(),
             group_open: "(".into(),
-            group_close: ")".into(),
-            class_open: "[".into(),
-            class_close: "]".into(),
-            newline: "".into(),
             escape: EscapeSet::cmigemo(),
             class_escape: EscapeSet::NONE,
+            ..Syntax::rust_regex()
         }
     }
 
@@ -68,8 +92,9 @@ impl Syntax {
             group_open: r"\%(".into(),
             group_close: r"\)".into(),
             newline: r"\_s*".into(),
+            escape: EscapeSet::cmigemo(),
             class_escape: EscapeSet::CLASS_SPECIAL,
-            ..Syntax::cmigemo()
+            ..Syntax::rust_regex()
         }
     }
 
@@ -83,7 +108,9 @@ impl Syntax {
             group_open: r"\(".into(),
             group_close: r"\)".into(),
             newline: r"\s-*".into(),
-            ..Syntax::cmigemo()
+            escape: EscapeSet::cmigemo(),
+            class_escape: EscapeSet::NONE,
+            ..Syntax::rust_regex()
         }
     }
 

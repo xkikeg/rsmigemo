@@ -356,4 +356,45 @@ mod tests {
         s.class_escape = EscapeSet::new("+-");
         assert_eq!(build(&["+", "-", "]"], &s), r"([\+\-]|])");
     }
+
+    #[test]
+    fn rust_regex_escapes() {
+        let r = Syntax::rust_regex();
+        // Outside a class: `\.+*?()|[]{}^$`, but not `#&-~/`, which only
+        // matter in verbose mode or inside a class.
+        assert_eq!(
+            build(&[r"a.b+c*d?e(f)g|h[i]j{k}l^m$n\o#p&q-r~s/t"], &r),
+            r"a\.b\+c\*d\?e\(f\)g\|h\[i\]j\{k\}l\^m\$n\\o#p&q-r~s/t"
+        );
+        // Inside one: `\ [ ] ^ -`, and the rest as they are.
+        assert_eq!(
+            build(&["a", "+", "&", "-", "[", "\\", "]", "^", "."], &r),
+            r"[&+\-.\[\\\]\^a]"
+        );
+    }
+
+    #[cfg(feature = "regex")]
+    #[test]
+    fn rust_regex_class_matches_exactly_its_characters() {
+        // Every ASCII punctuation character and space as one-character words:
+        // one class, with `\ ] ^ - [` escaped. `&`, `-` and `~` appear once
+        // each, so they never form a class-set operator.
+        let words: Vec<char> = (b' '..=b'~')
+            .filter(|&b| b.is_ascii_punctuation() || b == b' ')
+            .map(char::from)
+            .collect();
+        let mut builder = PatternBuilder::new();
+        for c in &words {
+            builder.add(&c.to_string());
+        }
+        let pattern = builder.build(&Syntax::rust_regex());
+        let re = regex::Regex::new(&format!("^(?:{pattern})$")).unwrap();
+        for c in (0u8..=0x7f).map(char::from) {
+            assert_eq!(
+                re.is_match(&c.to_string()),
+                words.contains(&c),
+                "{c:?} in {pattern}"
+            );
+        }
+    }
 }

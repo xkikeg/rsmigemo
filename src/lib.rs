@@ -8,7 +8,7 @@
 //! let migemo = migemo::Migemo::open("dict/utf-8/migemo-dict")?;
 //! assert_eq!(
 //!     migemo.query("kensaku"),
-//!     "(kensaku|けんさく|ケンサク|建策|憲[作冊]|検索|献策|研削|羂索|ｋｅｎｓａｋｕ|ｹﾝｻｸ)"
+//!     "(?:kensaku|けんさく|ケンサク|建策|憲[作冊]|検索|献策|研削|羂索|ｋｅｎｓａｋｕ|ｹﾝｻｸ)"
 //! );
 //! # Ok::<(), migemo::Error>(())
 //! ```
@@ -24,6 +24,7 @@
 //!
 //! - `embedded-tables` (default): built-in conversion tables.
 //! - `zstd`: read `.zst`-compressed dictionaries.
+//! - `regex`: `Migemo::regex` returns a compiled `regex::Regex`.
 
 #![warn(missing_docs)]
 
