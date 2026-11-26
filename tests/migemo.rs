@@ -24,7 +24,7 @@ fn builder() -> MigemoBuilder {
 }
 
 fn check(migemo: &Migemo) {
-    assert_eq!(migemo.query("ak"), "([悪明朱秋紅赤]|ak|あ[かきくけこっ])");
+    assert_eq!(migemo.query("ak"), "(?:[悪明朱秋紅赤]|ak|あ[かきくけこっ])");
     assert_eq!(migemo.query("n"), "[nなにぬねのん]");
     assert_eq!(migemo.query(""), "");
 }
@@ -52,7 +52,7 @@ fn static_dictionary() {
 fn open_uses_sibling_and_embedded_tables() {
     // tests/data has no *.dat files, so the built-in tables are used.
     let migemo = Migemo::open(FIXTURE).unwrap();
-    assert_eq!(migemo.query("aka"), "([朱紅赤]|aka|あか|アカ|ａｋａ|ｱｶ)");
+    assert_eq!(migemo.query("aka"), "(?:[朱紅赤]|aka|あか|アカ|ａｋａ|ｱｶ)");
 }
 
 #[test]
@@ -63,8 +63,8 @@ fn merged_dictionaries() {
         .unwrap()
         .dictionary(extra)
         .build();
-    assert_eq!(migemo.query("ao"), "(青|ao|あお)");
-    assert_eq!(migemo.query("ak"), "([悪明朱秋紅赤]|ak|あ[かきくけこっ])");
+    assert_eq!(migemo.query("ao"), "(?:青|ao|あお)");
+    assert_eq!(migemo.query("ak"), "(?:[悪明朱秋紅赤]|ak|あ[かきくけこっ])");
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn merged_dictionary_files() {
         .dictionary(Dictionary::parse("あお\t青\n").unwrap())
         .build();
     check(&migemo);
-    assert_eq!(migemo.query("ao"), "(青|ao|あお)");
+    assert_eq!(migemo.query("ao"), "(?:青|ao|あお)");
 }
 
 /// A copy of the fixture dictionary in `dir`.
@@ -194,5 +194,5 @@ fn no_dictionary() {
     let migemo = builder().build();
     assert!(!migemo.has_dictionary());
     assert!(migemo.dictionary().is_empty());
-    assert_eq!(migemo.query("ak"), "(ak|あ[かきくけこっ])");
+    assert_eq!(migemo.query("ak"), "(?:ak|あ[かきくけこっ])");
 }

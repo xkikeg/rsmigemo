@@ -21,7 +21,7 @@ use crate::syntax::Syntax;
 ///     .build();
 /// assert_eq!(
 ///     migemo.query("kensaku"),
-///     "(kensaku|けんさく|ケンサク|検索|ｋｅｎｓａｋｕ|ｹﾝｻｸ)"
+///     "(?:kensaku|けんさく|ケンサク|検索|ｋｅｎｓａｋｕ|ｹﾝｻｸ)"
 /// );
 /// # Ok::<(), migemo::Error>(())
 /// ```
@@ -82,6 +82,35 @@ impl Migemo {
             builder.write_to(&mut out, syntax);
         }
         out
+    }
+
+    /// Compile the pattern for `query` into a [`regex::Regex`].
+    ///
+    /// # Panics
+    ///
+    /// If the compiled pattern exceeds the `regex` crate's default size
+    /// limit. The standard dictionary stays far below it: its largest
+    /// pattern, for `c`, is about 12 KB. With an unusually large dictionary,
+    /// take the pattern from [`query`](Self::query) (with the default
+    /// [`Syntax::rust_regex`]) and compile it yourself, raising
+    /// [`regex::RegexBuilder::size_limit`].
+    ///
+    /// The pattern is meant to be always valid; any other error is a bug in
+    /// this crate, and panics too.
+    #[cfg(feature = "regex")]
+    pub fn regex(&self, query: &str) -> regex::Regex {
+        let pattern = self.query_with(query, &Syntax::rust_regex());
+        match regex::Regex::new(&pattern) {
+            Ok(re) => re,
+            Err(regex::Error::CompiledTooBig(limit)) => panic!(
+                "the pattern for {query:?} exceeds the regex size limit ({limit} bytes); \
+                 compile Migemo::query's pattern with a larger RegexBuilder::size_limit"
+            ),
+            Err(e) => panic!(
+                "bug in migemo: invalid pattern for {query:?}, please report it at {}: {e}",
+                env!("CARGO_PKG_REPOSITORY")
+            ),
+        }
     }
 
     /// The syntax used by [`query`](Self::query).
@@ -200,7 +229,7 @@ impl MigemoBuilder {
             detected: None,
             dict: DictState::None,
             tables: Default::default(),
-            syntax: Syntax::cmigemo(),
+            syntax: Syntax::default(),
         }
     }
 
@@ -296,7 +325,7 @@ impl MigemoBuilder {
         Ok(self)
     }
 
-    /// The syntax of generated patterns. Defaults to [`Syntax::cmigemo()`].
+    /// The syntax of generated patterns. Defaults to [`Syntax::rust_regex()`].
     pub fn syntax(mut self, syntax: Syntax) -> Self {
         self.syntax = syntax;
         self
