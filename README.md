@@ -44,7 +44,8 @@ $ echo nihongo | cargo run --release -- --sdict migemo-sdict -q -v
 
 The flags are the same as `cmigemo`'s, except that the default syntax is the
 `regex` crate's (`-r/--rust`); `-c/--cmigemo` gives cmigemo's default. With
-several syntax flags the last one wins.
+several syntax flags the last one wins. `--strict` rejects malformed files
+instead of repairing them.
 
 ## License
 

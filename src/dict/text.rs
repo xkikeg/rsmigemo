@@ -15,12 +15,21 @@
 
 use crate::ctype::is_space;
 use crate::error::{Error, ParseErrorKind, Result};
+use crate::options::Strictness;
 
-pub(super) fn parse(text: &str, mut add: impl FnMut(&str, &str)) -> Result<()> {
-    // `lines` drops a CR before each LF.
+/// Parse `text`, calling `add` for each reading and word. When strict, a
+/// line containing NUL is an error.
+pub(super) fn parse(
+    text: &str,
+    strictness: Strictness,
+    mut add: impl FnMut(&str, &str),
+) -> Result<()> {
     for (i, line) in text.lines().enumerate() {
         if line.starts_with(';') {
             continue;
+        }
+        if strictness.is_strict() && line.contains('\0') {
+            return Err(Error::parse(i + 1, ParseErrorKind::NulCharacter));
         }
         let line = line.trim_start_matches(is_space);
         if line.is_empty() {
@@ -46,7 +55,9 @@ mod tests {
 
     fn entries(text: &str) -> Result<Vec<(String, String)>> {
         let mut v = Vec::new();
-        parse(text, |k, w| v.push((k.to_owned(), w.to_owned())))?;
+        parse(text, Strictness::Lenient, |k, w| {
+            v.push((k.to_owned(), w.to_owned()))
+        })?;
         Ok(v)
     }
 
@@ -79,6 +90,25 @@ mod tests {
                 Error::Parse {
                     line: 2,
                     kind: ParseErrorKind::MissingTab,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn nul_is_an_error_only_when_strict() {
+        let text = "あか\t赤\nいか\t烏\0賊\t蛸\n";
+        // Lenient: parsed as is; `DictionaryBuilder::insert` drops the word.
+        assert_eq!(entries(text).unwrap().len(), 3);
+        let err = parse(text, Strictness::Strict, |_, _| {}).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::Parse {
+                    line: 2,
+                    kind: ParseErrorKind::NulCharacter,
                     ..
                 }
             ),

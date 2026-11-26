@@ -6,6 +6,7 @@ use crate::convert::{ConversionTable, TableKind};
 use crate::dict::{Dictionary, DictionaryBuilder};
 use crate::encoding::{self, Encoding};
 use crate::error::Result;
+use crate::options::{LoadOptions, Strictness};
 use crate::pattern::PatternBuilder;
 use crate::syntax::Syntax;
 
@@ -47,8 +48,14 @@ impl Migemo {
     /// dictionary's encoding. Missing ones fall back to the built-in tables
     /// (with the `embedded-tables` feature) or to empty tables. A table with
     /// a malformed line keeps the entries before it, and the error is
-    /// ignored. Use [`MigemoBuilder::table_file`] for strict
-    /// loading.
+    /// ignored. For strict loading, use a [`MigemoBuilder`] with
+    /// [`strict`](MigemoBuilder::strict).
+    ///
+    /// # Errors
+    ///
+    /// The errors of a lenient [`Dictionary::open`], and
+    /// [`Error::Io`](crate::Error::Io) if a table file exists but can't be
+    /// read.
     pub fn open(path: impl AsRef<Path>) -> Result<Migemo> {
         Ok(Migemo::builder()
             .dictionary_file(path.as_ref())?
@@ -202,6 +209,7 @@ pub struct MigemoBuilder {
     /// When no encoding is set: the encoding the first dictionary file was
     /// detected as, used for every file after it.
     detected: Option<Encoding>,
+    strictness: Strictness,
     dict: DictState,
     tables: [Option<ConversionTable>; TableKind::ALL.len()],
     syntax: Syntax,
@@ -227,6 +235,7 @@ impl MigemoBuilder {
         MigemoBuilder {
             encoding: None,
             detected: None,
+            strictness: Strictness::Lenient,
             dict: DictState::None,
             tables: Default::default(),
             syntax: Syntax::default(),
@@ -241,26 +250,41 @@ impl MigemoBuilder {
         self
     }
 
-    fn file_encoding(&self) -> Option<Encoding> {
-        self.encoding.or(self.detected)
+    /// Load files from now on strictly or not; see [`LoadOptions::strict`].
+    /// Strict loading also makes [`sibling_tables`](Self::sibling_tables)
+    /// fail on a malformed table. [`Migemo::open`] is always lenient.
+    pub fn strict(mut self, strict: bool) -> Self {
+        self.strictness = Strictness::from_flag(strict);
+        self
+    }
+
+    fn file_options(&self) -> LoadOptions {
+        LoadOptions {
+            encoding: self.encoding.or(self.detected),
+            strictness: self.strictness,
+        }
     }
 
     /// Load a dictionary file, text or static. Repeat to merge several
     /// dictionaries.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Dictionary::open`].
     pub fn dictionary_file(mut self, path: impl AsRef<Path>) -> Result<Self> {
-        let (path, encoding) = (path.as_ref(), self.file_encoding());
+        let (path, options) = (path.as_ref(), self.file_options());
         let detected = if let DictState::None = self.dict {
-            let (dict, detected) = Dictionary::open_detect(path, encoding)?;
+            let (dict, detected) = Dictionary::open_detect(path, options)?;
             self.dict = DictState::Built(dict);
             detected
         } else {
             // Merging: read straight into the builder rather than building a
             // trie only to unpack it again.
-            self.builder().add_file_detect(path, encoding)?
+            self.builder().add_file_detect(path, options)?
         };
         // Only a file read with no encoding known yet is detected; later
         // files are read with what it was detected as.
-        if encoding.is_none() {
+        if options.encoding.is_none() {
             self.detected = Some(detected);
         }
         Ok(self)
@@ -297,14 +321,24 @@ impl MigemoBuilder {
     }
 
     /// Load a conversion table file.
+    ///
+    /// # Errors
+    ///
+    /// As for [`ConversionTable::from_file`].
     pub fn table_file(self, kind: TableKind, path: impl AsRef<Path>) -> Result<Self> {
-        let table = ConversionTable::from_file(path, self.file_encoding())?;
+        let table = ConversionTable::from_file(path, self.file_options())?;
         Ok(self.table(kind, table))
     }
 
     /// Load the conversion tables found next to `dict_path`, the way
     /// [`Migemo::open`] does: missing files are skipped, and a malformed
-    /// table keeps the entries before the bad line.
+    /// table keeps the entries before the bad line. With
+    /// [`strict`](Self::strict), a malformed table is an error instead.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`](crate::Error::Io) if a table file exists but can't be
+    /// read. When strict, also the errors of [`ConversionTable::from_file`].
     pub fn sibling_tables(mut self, dict_path: impl AsRef<Path>) -> Result<Self> {
         let dir = dict_path
             .as_ref()
@@ -317,9 +351,14 @@ impl MigemoBuilder {
             if !file.is_file() {
                 continue;
             }
-            let bytes = crate::io::read_file(&file)?;
-            let text = encoding::resolve(self.file_encoding(), &bytes).decode(&bytes);
-            let (table, _ignored) = ConversionTable::parse_partial(&text);
+            let table = if self.strictness.is_strict() {
+                ConversionTable::from_file(&file, self.file_options())?
+            } else {
+                let bytes = crate::io::read_file(&file)?;
+                let text =
+                    encoding::resolve(self.file_options().encoding, &bytes).decode_lossy(&bytes);
+                ConversionTable::parse_partial(&text, Strictness::Lenient).0
+            };
             self = self.table(kind, table);
         }
         Ok(self)

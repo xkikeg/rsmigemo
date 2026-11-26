@@ -11,6 +11,10 @@ use nonmax::NonMaxU32;
 
 use crate::encoding::{self, Encoding};
 use crate::error::Result;
+// Only for links in the docs.
+#[cfg(doc)]
+use crate::error::{Error, ParseErrorKind};
+use crate::options::{LoadOptions, Strictness};
 
 /// A read-only dictionary mapping readings (such as `けんさく`) to words
 /// (such as `検索`), searchable by prefix.
@@ -111,42 +115,116 @@ impl Dictionary {
     }
 
     /// Parse a dictionary in migemo-dict text format.
+    ///
+    /// # Errors
+    ///
+    /// As for [`DictionaryBuilder::add_from_text`].
     pub fn parse(text: &str) -> Result<Self> {
         let mut builder = DictionaryBuilder::new();
         builder.add_from_text(text)?;
         Ok(builder.build())
     }
 
+    /// Like [`parse`](Self::parse), with the checks of
+    /// [`LoadOptions::strict`].
+    ///
+    /// # Errors
+    ///
+    /// As for [`DictionaryBuilder::add_from_text_strict`].
+    pub fn parse_strict(text: &str) -> Result<Self> {
+        let mut builder = DictionaryBuilder::new();
+        builder.add_from_text_strict(text)?;
+        Ok(builder.build())
+    }
+
     /// Load a dictionary file, either migemo-dict text or a static dictionary
-    /// (detected by its `MGS1` header). `encoding` applies to text files and
-    /// is detected with `None`; static dictionaries record their own.
-    pub fn open(path: impl AsRef<Path>, encoding: Option<Encoding>) -> Result<Self> {
-        Ok(Self::open_detect(path.as_ref(), encoding)?.0)
+    /// (detected by its `MGS1` header). The encoding in `options` applies to
+    /// text files and is detected if unset; static dictionaries record their
+    /// own.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::Io`] if the file can't be read, and
+    ///   [`Error::UnsupportedCompression`] for a `.zst` file without the
+    ///   `zstd` feature.
+    /// - For a text dictionary, [`Error::Parse`] at the first line with no
+    ///   tab ([`ParseErrorKind::MissingTab`]). When strict, also:
+    ///   - [`Error::Decode`] for bytes not valid in the encoding, which
+    ///     lenient loading replaces with U+FFFD;
+    ///   - [`Error::Parse`] with [`ParseErrorKind::NulCharacter`] for a line
+    ///     containing NUL, whose words lenient loading drops.
+    /// - For a static dictionary, the errors of
+    ///   [`open_sdict`](Self::open_sdict).
+    pub fn open(path: impl AsRef<Path>, options: impl Into<LoadOptions>) -> Result<Self> {
+        Ok(Self::open_detect(path.as_ref(), options.into())?.0)
     }
 
     /// Like [`open`](Self::open), also returning the encoding the file was
     /// read in.
-    pub(crate) fn open_detect(path: &Path, encoding: Option<Encoding>) -> Result<(Self, Encoding)> {
-        let (file, encoding) = read_dict_file(path, encoding)?;
+    pub(crate) fn open_detect(path: &Path, options: LoadOptions) -> Result<(Self, Encoding)> {
+        let (file, encoding) = read_dict_file(path, options)?;
         let dict = match file {
             DictFile::Static(dict) => dict,
-            DictFile::Text(text) => Self::parse(&text).map_err(|e| e.with_path(path))?,
+            DictFile::Text(text) => {
+                let mut builder = DictionaryBuilder::new();
+                builder
+                    .add_from_text_with(&text, options.strictness)
+                    .map_err(|e| e.with_path(path))?;
+                builder.build()
+            }
         };
         Ok((dict, encoding))
     }
 
     /// Read a static dictionary (sdict) from memory.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidSdict`] for data that is not a well-formed sdict; see
+    /// [`open_sdict`](Self::open_sdict).
     pub fn from_sdict(bytes: &[u8]) -> Result<Self> {
-        Ok(sdict::read(bytes)?.0)
+        Ok(sdict::read(bytes, Strictness::Lenient)?.0)
+    }
+
+    /// Like [`from_sdict`](Self::from_sdict), with the checks of
+    /// [`LoadOptions::strict`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidSdict`] or [`Error::Decode`], as for a strict
+    /// [`open_sdict`](Self::open_sdict).
+    pub fn from_sdict_strict(bytes: &[u8]) -> Result<Self> {
+        Ok(sdict::read(bytes, Strictness::Strict)?.0)
     }
 
     /// Load a static dictionary (sdict) file, which may be `.zst`
     /// compressed. Unlike [`open`](Self::open), a text dictionary is an
-    /// error.
-    pub fn open_sdict(path: impl AsRef<Path>) -> Result<Self> {
+    /// error. Only [`LoadOptions::strict`] applies: an sdict records its own
+    /// encoding.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::Io`] if the file can't be read, and
+    ///   [`Error::UnsupportedCompression`] for a `.zst` file without the
+    ///   `zstd` feature.
+    /// - [`Error::InvalidSdict`] if the file is not an sdict (a text
+    ///   dictionary included), is truncated, has an unknown charset, or has
+    ///   nodes or words out of bounds or shared by several parents.
+    ///
+    /// When strict, also these, which lenient loading reads or rebuilds:
+    /// - [`Error::InvalidSdict`] for a file that neither cmigemo nor this
+    ///   crate would write: a character code invalid in its charset,
+    ///   unsorted children, word lists out of depth-first order, a node
+    ///   unreachable from the root, or bytes outside every word list or
+    ///   after the words;
+    /// - [`Error::Decode`] for words not valid in the charset, which lenient
+    ///   loading replaces with U+FFFD.
+    pub fn open_sdict(path: impl AsRef<Path>, options: impl Into<LoadOptions>) -> Result<Self> {
         let path = path.as_ref();
         let bytes = crate::io::read_file(path)?;
-        Self::from_sdict(&bytes).map_err(|e| e.with_path(path))
+        let (dict, _) =
+            sdict::read(&bytes, options.into().strictness).map_err(|e| e.with_path(path))?;
+        Ok(dict)
     }
 
     /// Write this dictionary in cmigemo's static dictionary (sdict) format,
@@ -272,22 +350,54 @@ impl DictionaryBuilder {
         self
     }
 
-    /// Add every entry of a migemo-dict text.
+    /// Add every entry of a migemo-dict text. A word containing NUL is
+    /// dropped.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Parse`] at the first line with no tab
+    /// ([`ParseErrorKind::MissingTab`]). The entries before it are kept.
     pub fn add_from_text(&mut self, text: &str) -> Result<&mut Self> {
-        text::parse(text, |reading, word| {
+        self.add_from_text_with(text, Strictness::Lenient)
+    }
+
+    /// Like [`add_from_text`](Self::add_from_text), with the checks of
+    /// [`LoadOptions::strict`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`add_from_text`](Self::add_from_text), and
+    /// [`Error::Parse`] with [`ParseErrorKind::NulCharacter`] for a line
+    /// containing NUL.
+    pub fn add_from_text_strict(&mut self, text: &str) -> Result<&mut Self> {
+        self.add_from_text_with(text, Strictness::Strict)
+    }
+
+    /// [`add_from_text`](Self::add_from_text), and when strict a line
+    /// containing NUL is an error.
+    pub(crate) fn add_from_text_with(
+        &mut self,
+        text: &str,
+        strictness: Strictness,
+    ) -> Result<&mut Self> {
+        text::parse(text, strictness, |reading, word| {
             self.insert(reading, word);
         })?;
         Ok(self)
     }
 
-    /// Add every entry of a dictionary file (text or static). With `None`,
-    /// the encoding of a text file is detected from the contents.
+    /// Add every entry of a dictionary file (text or static). The encoding
+    /// of a text file is detected if `options` doesn't set one.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Dictionary::open`].
     pub fn add_from_file(
         &mut self,
         path: impl AsRef<Path>,
-        encoding: Option<Encoding>,
+        options: impl Into<LoadOptions>,
     ) -> Result<&mut Self> {
-        self.add_file_detect(path.as_ref(), encoding)?;
+        self.add_file_detect(path.as_ref(), options.into())?;
         Ok(self)
     }
 
@@ -296,12 +406,14 @@ impl DictionaryBuilder {
     pub(crate) fn add_file_detect(
         &mut self,
         path: &Path,
-        encoding: Option<Encoding>,
+        options: LoadOptions,
     ) -> Result<Encoding> {
-        let (file, encoding) = read_dict_file(path, encoding)?;
+        let (file, encoding) = read_dict_file(path, options)?;
         match file {
             DictFile::Static(dict) => self.add_dictionary(&dict),
-            DictFile::Text(text) => self.add_from_text(&text).map_err(|e| e.with_path(path))?,
+            DictFile::Text(text) => self
+                .add_from_text_with(&text, options.strictness)
+                .map_err(|e| e.with_path(path))?,
         };
         Ok(encoding)
     }
@@ -362,18 +474,22 @@ enum DictFile {
 }
 
 /// Read a dictionary file, text or static (detected by its `MGS1` header),
-/// and the encoding it was read in. `encoding` applies to text files and is
-/// detected with `None`; static dictionaries record their own. Shared by
-/// [`Dictionary::open`] and [`DictionaryBuilder::add_from_file`], which differ
-/// only in what they do with the result.
-fn read_dict_file(path: &Path, encoding: Option<Encoding>) -> Result<(DictFile, Encoding)> {
+/// and the encoding it was read in. The encoding in `options` applies to text
+/// files and is detected if unset; static dictionaries record their own.
+/// Shared by [`Dictionary::open`] and [`DictionaryBuilder::add_from_file`],
+/// which differ only in what they do with the result.
+fn read_dict_file(path: &Path, options: LoadOptions) -> Result<(DictFile, Encoding)> {
     let bytes = crate::io::read_file(path)?;
     if sdict::is_sdict(&bytes) {
-        let (dict, encoding) = sdict::read(&bytes).map_err(|e| e.with_path(path))?;
+        let (dict, encoding) =
+            sdict::read(&bytes, options.strictness).map_err(|e| e.with_path(path))?;
         return Ok((DictFile::Static(dict), encoding));
     }
-    let encoding = encoding::resolve(encoding, &bytes);
-    Ok((DictFile::Text(encoding.decode_owned(bytes)), encoding))
+    let encoding = encoding::resolve(options.encoding, &bytes);
+    let text = encoding
+        .decode_owned(bytes, options.strictness)
+        .map_err(|e| e.with_path(path))?;
+    Ok((DictFile::Text(text), encoding))
 }
 
 /// The parts of a [`Dictionary`] while [`DictionaryBuilder::build`] lays the

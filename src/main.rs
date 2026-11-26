@@ -5,7 +5,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use migemo::{Dictionary, Migemo, Syntax};
+use migemo::{Dictionary, LoadOptions, Migemo, Syntax};
 
 /// Errors are only printed, so any error will do; `?` takes the library's
 /// and I/O errors as they are, and a message with `.into()`.
@@ -37,6 +37,7 @@ struct Options {
     flavor: Flavor,
     no_newline: bool,
     quiet: bool,
+    strict: bool,
 }
 
 /// The regex syntax to write; the last flag given wins.
@@ -64,6 +65,7 @@ OPTIONS:
      --save <dict>      Save the dictionary as a static dictionary (sdict).
      --sdict <dict>     Load <dict> as static dictionary (sdict)
                         (conflicts with -d/s/u and --save)
+     --strict           Reject malformed files instead of repairing them.
   -q --quiet            Show no message except results.
   -r --rust             Use Rust regex crate style regexp (default).
   -c --cmigemo          Use cmigemo's default style regexp.
@@ -102,6 +104,7 @@ fn parse_args() -> Result<Options> {
             "-e" | "--emacs" => opts.flavor = Flavor::Emacs,
             "-n" | "--nonewline" => opts.no_newline = true,
             "-q" | "--quiet" => opts.quiet = true,
+            "--strict" => opts.strict = true,
             "--convert" => {}
             "-d" | "--dict" => opts.dict = Some(value(&arg)?.into()),
             "-s" | "--subdict" | "-u" | "--userdict" => opts.subdicts.push(value(&arg)?.into()),
@@ -146,9 +149,10 @@ fn open(opts: &Options) -> Result<Migemo> {
         Some(path) => path.clone(),
         None => default_dict().ok_or("failed to load default dictionaries")?,
     };
-    let mut builder = Migemo::builder();
+    let mut builder = Migemo::builder().strict(opts.strict);
     builder = if opts.sdict.is_some() {
-        builder.dictionary(Dictionary::open_sdict(&main)?)
+        let options = LoadOptions::new().strict(opts.strict);
+        builder.dictionary(Dictionary::open_sdict(&main, options)?)
     } else {
         builder.dictionary_file(&main)?
     };

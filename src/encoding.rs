@@ -2,14 +2,18 @@
 
 use std::borrow::Cow;
 
+use crate::error::{Error, Result};
+use crate::options::Strictness;
+
 /// How many leading bytes [`Encoding::detect`] inspects.
 const DETECT_LEN: usize = 4096;
 
 /// The character encoding of a dictionary or conversion-table file.
 ///
 /// Everything is decoded to UTF-8 on load, so this only matters for reading
-/// files. Patterns are always returned as UTF-8 [`String`]s. Loaders take an
-/// `Option<Encoding>`, where `None` means "detect it" (see [`detect`](Self::detect)).
+/// files. Patterns are always returned as UTF-8 [`String`]s. Loaders take a
+/// [`LoadOptions`](crate::LoadOptions), whose encoding is `None` to detect it
+/// (see [`detect`](Self::detect)); an `Encoding` converts into one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Encoding {
@@ -80,31 +84,75 @@ impl Encoding {
         }
     }
 
-    /// Decode `bytes` to UTF-8, replacing malformed sequences with U+FFFD.
-    /// A leading UTF-8 byte order mark is removed.
-    pub fn decode(self, bytes: &[u8]) -> Cow<'_, str> {
+    /// Like [`decode`](Self::decode), but replace malformed sequences with
+    /// U+FFFD, as [`String::from_utf8_lossy`] does.
+    pub fn decode_lossy(self, bytes: &[u8]) -> Cow<'_, str> {
         match self {
             Encoding::Utf8 => {
                 String::from_utf8_lossy(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes))
             }
             Encoding::Cp932 => encoding_rs::SHIFT_JIS.decode_without_bom_handling(bytes).0,
-            Encoding::EucJp => decode_euc_jp(bytes),
+            Encoding::EucJp => match decode_euc_jp(bytes, euc_jp_lenient) {
+                Ok(text) => text,
+                Err(_) => unreachable!("lenient decoding can't fail"),
+            },
         }
     }
 
-    /// [`decode`](Self::decode), taking ownership: valid UTF-8 is reused
-    /// as is, so a large file isn't copied.
-    pub(crate) fn decode_owned(self, bytes: Vec<u8>) -> String {
-        // Not `decode(&bytes).into_owned()` for UTF-8: `decode` borrows valid
-        // UTF-8, so `into_owned` would copy the whole file, where
-        // `String::from_utf8` takes the buffer as is. A file starting with a
-        // BOM still goes through `decode`, which strips it (`from_utf8` would
-        // keep it as U+FEFF); that costs one copy, for a rare file.
-        if self == Encoding::Utf8 && !bytes.starts_with(b"\xEF\xBB\xBF") {
-            return String::from_utf8(bytes)
-                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+    /// Decode `bytes` to UTF-8. A leading UTF-8 byte order mark is removed.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Decode`] at the first malformed sequence; see
+    /// [`decode_lossy`](Self::decode_lossy) to replace them instead.
+    pub fn decode(self, bytes: &[u8]) -> Result<Cow<'_, str>> {
+        let at = |offset| Error::Decode { path: None, offset };
+        match self {
+            Encoding::Utf8 => {
+                let bom = if bytes.starts_with(b"\xEF\xBB\xBF") {
+                    3
+                } else {
+                    0
+                };
+                std::str::from_utf8(&bytes[bom..])
+                    .map(Cow::Borrowed)
+                    .map_err(|e| at(bom + e.valid_up_to()))
+            }
+            Encoding::Cp932 => strict(encoding_rs::SHIFT_JIS, bytes).map_err(at),
+            Encoding::EucJp => decode_euc_jp(bytes, euc_jp_strict).map_err(at),
         }
-        self.decode(&bytes).into_owned()
+    }
+
+    /// [`decode`](Self::decode) when strict, else
+    /// [`decode_lossy`](Self::decode_lossy).
+    pub(crate) fn decode_with(self, bytes: &[u8], strictness: Strictness) -> Result<Cow<'_, str>> {
+        if strictness.is_strict() {
+            self.decode(bytes)
+        } else {
+            Ok(self.decode_lossy(bytes))
+        }
+    }
+
+    /// [`decode_with`](Self::decode_with), taking ownership: valid UTF-8 is
+    /// reused as is, so a large file isn't copied.
+    pub(crate) fn decode_owned(self, bytes: Vec<u8>, strictness: Strictness) -> Result<String> {
+        // Not `decode_with(&bytes, strictness)?.into_owned()` for UTF-8: it
+        // borrows valid UTF-8, so `into_owned` would copy the whole file,
+        // where `String::from_utf8` takes the buffer as is. A file starting
+        // with a BOM still goes through `decode_with`, which strips it
+        // (`from_utf8` would keep it as U+FEFF); that costs one copy, for a
+        // rare file.
+        if self == Encoding::Utf8 && !bytes.starts_with(b"\xEF\xBB\xBF") {
+            return match String::from_utf8(bytes) {
+                Ok(text) => Ok(text),
+                Err(e) if strictness.is_strict() => Err(Error::Decode {
+                    path: None,
+                    offset: e.utf8_error().valid_up_to(),
+                }),
+                Err(e) => Ok(String::from_utf8_lossy(e.as_bytes()).into_owned()),
+            };
+        }
+        self.decode_with(&bytes, strictness).map(Cow::into_owned)
     }
 
     /// Decode one sdict node code: a Unicode scalar for UTF-8, or
@@ -174,13 +222,53 @@ fn euc_jp_jis_form(code: [u8; 2]) -> Option<char> {
         .map(|&(_, ch)| ch)
 }
 
+/// A decoder for the pieces of [`decode_euc_jp`]: the text, or the offset of
+/// the first malformed sequence.
+type Piece = fn(&[u8]) -> Result<Cow<'_, str>, usize>;
+
+fn euc_jp_lenient(bytes: &[u8]) -> Result<Cow<'_, str>, usize> {
+    Ok(encoding_rs::EUC_JP.decode_without_bom_handling(bytes).0)
+}
+
+fn euc_jp_strict(bytes: &[u8]) -> Result<Cow<'_, str>, usize> {
+    strict(encoding_rs::EUC_JP, bytes)
+}
+
+/// Decode without replacement, or return the offset of the first malformed
+/// sequence.
+fn strict<'a>(
+    encoding: &'static encoding_rs::Encoding,
+    bytes: &'a [u8],
+) -> Result<Cow<'a, str>, usize> {
+    if let Some(text) = encoding.decode_without_bom_handling_and_without_replacement(bytes) {
+        return Ok(text);
+    }
+    // Only the offset is needed: decode into a small buffer that is
+    // overwritten, rather than allocating room for the whole file.
+    let mut decoder = encoding.new_decoder_without_bom_handling();
+    let mut scratch = [0u8; 4096];
+    let mut read = 0;
+    loop {
+        let (result, n, _) =
+            decoder.decode_to_utf8_without_replacement(&bytes[read..], &mut scratch, true);
+        read += n;
+        match result {
+            encoding_rs::DecoderResult::OutputFull => {}
+            encoding_rs::DecoderResult::Malformed(bad, extra) => {
+                return Err(read - usize::from(bad) - usize::from(extra));
+            }
+            // Not reached: the input is malformed.
+            encoding_rs::DecoderResult::InputEmpty => return Err(read),
+        }
+    }
+}
+
 /// Decode EUC-JP with `encoding_rs`, except for [`EUC_JP_JIS_FORMS`].
 ///
 /// The input is split at those two-byte codes, found by walking character
 /// boundaries (so a trail byte or a JIS X 0212 code is never mistaken for
-/// one), and the pieces between them are decoded normally.
-fn decode_euc_jp(bytes: &[u8]) -> Cow<'_, str> {
-    let decode = |b| encoding_rs::EUC_JP.decode_without_bom_handling(b).0;
+/// one), and the pieces between them are decoded with `piece`.
+fn decode_euc_jp(bytes: &[u8], piece: Piece) -> Result<Cow<'_, str>, usize> {
     let mut out = String::new();
     let mut start = 0;
     let mut i = 0;
@@ -193,17 +281,17 @@ fn decode_euc_jp(bytes: &[u8]) -> Cow<'_, str> {
         if let Some(&[lead, trail]) = bytes.get(i..i + 2)
             && let Some(ch) = euc_jp_jis_form([lead, trail])
         {
-            out.push_str(&decode(&bytes[start..i]));
+            out.push_str(&piece(&bytes[start..i]).map_err(|e| start + e)?);
             out.push(ch);
             start = i + 2;
         }
         i += len;
     }
     if start == 0 {
-        return decode(bytes);
+        return piece(bytes);
     }
-    out.push_str(&decode(&bytes[start..]));
-    Cow::Owned(out)
+    out.push_str(&piece(&bytes[start..]).map_err(|e| start + e)?);
+    Ok(Cow::Owned(out))
 }
 
 #[cfg(test)]
@@ -273,12 +361,15 @@ mod tests {
         let whatwg = encoding_rs::EUC_JP
             .decode_without_bom_handling(b"\x8F\xA2\xB7")
             .0;
-        assert_eq!(Encoding::EucJp.decode(bytes), format!("あ〜い¬{whatwg}"));
+        assert_eq!(
+            Encoding::EucJp.decode_lossy(bytes),
+            format!("あ〜い¬{whatwg}")
+        );
         let all: Vec<u8> = EUC_JP_JIS_FORMS.iter().flat_map(|(c, _)| *c).collect();
-        assert_eq!(Encoding::EucJp.decode(&all), "〜‖−¢£¬");
+        assert_eq!(Encoding::EucJp.decode_lossy(&all), "〜‖−¢£¬");
         // CP932 keeps the Microsoft forms, as iconv's CP932 does.
-        assert_eq!(Encoding::Cp932.decode(b"\x81\x60"), "～");
-        assert_eq!(Encoding::EucJp.decode(b"plain \xA4\xA2"), "plain あ");
+        assert_eq!(Encoding::Cp932.decode_lossy(b"\x81\x60"), "～");
+        assert_eq!(Encoding::EucJp.decode_lossy(b"plain \xA4\xA2"), "plain あ");
     }
 
     #[test]
@@ -300,9 +391,44 @@ mod tests {
         assert_eq!(Encoding::Cp932.decode_code(0xb1), Some('ｱ'));
     }
 
+    impl Encoding {
+        /// UTF-8 `bytes` re-encoded in this encoding.
+        fn encode_for_test(self, bytes: &[u8]) -> Vec<u8> {
+            let text = std::str::from_utf8(bytes).unwrap();
+            match self {
+                Encoding::Cp932 => encoding_rs::SHIFT_JIS.encode(text).0.into_owned(),
+                Encoding::EucJp => encoding_rs::EUC_JP.encode(text).0.into_owned(),
+                Encoding::Utf8 => bytes.to_vec(),
+            }
+        }
+    }
+
+    #[test]
+    fn decode_rejects_malformed() {
+        let offset = |enc: Encoding, bytes: &[u8]| match enc.decode(bytes) {
+            Err(Error::Decode { offset, .. }) => Some(offset),
+            Ok(_) => None,
+            Err(e) => panic!("{e}"),
+        };
+        assert_eq!(offset(Encoding::Utf8, b"ab\xFFc"), Some(2));
+        assert_eq!(offset(Encoding::Utf8, b"\xEF\xBB\xBFa\xFF"), Some(4));
+        assert_eq!(offset(Encoding::Utf8, "あい".as_bytes()), None);
+        assert_eq!(offset(Encoding::Cp932, b"\x82\xA0a\x81"), Some(3));
+        // Past the 4 KiB scratch buffer, with multi-byte text before it.
+        let mut long = "あ".repeat(5000).into_bytes();
+        long = Encoding::Cp932.encode_for_test(&long);
+        let at = long.len();
+        long.extend_from_slice(b"a\x81");
+        assert_eq!(offset(Encoding::Cp932, &long), Some(at + 1));
+        assert_eq!(offset(Encoding::EucJp, b"\xA4\xA2\xA1\xC1a\xFF"), Some(5));
+        assert_eq!(offset(Encoding::EucJp, b"\xA1\xC1\xA4\xA2"), None);
+        assert_eq!(Encoding::EucJp.decode(b"\xA1\xC1").unwrap(), "〜");
+        assert_eq!(Encoding::Utf8.decode(b"\xEF\xBB\xBFabc").unwrap(), "abc");
+    }
+
     #[test]
     fn decode_strips_bom() {
-        assert_eq!(Encoding::Utf8.decode(b"\xEF\xBB\xBFabc"), "abc");
+        assert_eq!(Encoding::Utf8.decode_lossy(b"\xEF\xBB\xBFabc"), "abc");
     }
 
     #[test]
@@ -310,11 +436,20 @@ mod tests {
         let cases: [&[u8]; 4] = [b"abc", b"\xEF\xBB\xBFabc", b"a\xFFb", b"\x82\xA0"];
         for enc in [Encoding::Utf8, Encoding::Cp932, Encoding::EucJp] {
             for bytes in cases {
-                assert_eq!(
-                    enc.decode_owned(bytes.to_vec()),
-                    enc.decode(bytes),
-                    "{enc:?} {bytes:?}"
-                );
+                for strictness in [Strictness::Lenient, Strictness::Strict] {
+                    let owned = enc.decode_owned(bytes.to_vec(), strictness);
+                    let borrowed = enc.decode_with(bytes, strictness);
+                    match (owned, borrowed) {
+                        (Ok(a), Ok(b)) => assert_eq!(a, b, "{enc:?} {bytes:?}"),
+                        (
+                            Err(Error::Decode { offset: a, .. }),
+                            Err(Error::Decode { offset: b, .. }),
+                        ) => {
+                            assert_eq!(a, b, "{enc:?} {bytes:?}")
+                        }
+                        (a, b) => panic!("{enc:?} {bytes:?} {strictness:?}: {a:?} vs {b:?}"),
+                    }
+                }
             }
         }
     }
