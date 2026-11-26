@@ -1,16 +1,16 @@
 //! The migemo dictionary: reading (yomigana, the kana spelling of a word)
 //! → words.
 
+mod sdict;
 mod text;
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use nonmax::NonMaxU32;
+
 use crate::encoding::{self, Encoding};
 use crate::error::Result;
-
-/// `word_idx` of a node with no words of its own.
-const NONE: u32 = u32::MAX;
 
 /// A read-only dictionary mapping readings (such as `けんさく`) to words
 /// (such as `検索`), searchable by prefix.
@@ -21,8 +21,8 @@ const NONE: u32 = u32::MAX;
 /// contiguous slice. [`lookup`](Self::lookup) is a binary search per character
 /// followed by a scan of one slice.
 ///
-/// Build one from text with [`DictionaryBuilder`], or load a file with
-/// [`Dictionary::open`].
+/// Build one from text with [`DictionaryBuilder`], or load either format
+/// with [`Dictionary::open`].
 //
 // Offsets are `u32`, not `usize`, because the sdict format stores them that
 // way and it halves the size of `Node`. That limits a dictionary to 4 GiB of
@@ -71,6 +71,10 @@ impl Span {
         Span { start, end }
     }
 
+    fn is_empty(self) -> bool {
+        self.start == self.end
+    }
+
     /// The range for slicing `words`.
     fn range(self) -> std::ops::Range<usize> {
         self.start as usize..self.end as usize
@@ -84,9 +88,13 @@ struct Node {
     /// Children are `nodes[start..end]`.
     start: u32,
     end: u32,
-    /// Offset of this node's own words in `words`, or `NONE`.
-    word_idx: u32,
+    /// Offset of this node's own words in `words`, if it has any.
+    word_idx: Option<NonMaxU32>,
 }
+
+// The same 16 bytes as an sdict node, which keeps the binary search over a
+// children block compact; `Option<NonMaxU32>` must not add to it.
+const _: () = assert!(size_of::<Node>() == 16);
 
 impl Node {
     /// Indices of the children in `nodes`.
@@ -109,8 +117,9 @@ impl Dictionary {
         Ok(builder.build())
     }
 
-    /// Load a migemo-dict text file. With `None`, the encoding is detected
-    /// from the contents.
+    /// Load a dictionary file, either migemo-dict text or a static dictionary
+    /// (detected by its `MGS1` header). `encoding` applies to text files and
+    /// is detected with `None`; static dictionaries record their own.
     pub fn open(path: impl AsRef<Path>, encoding: Option<Encoding>) -> Result<Self> {
         Ok(Self::open_detect(path.as_ref(), encoding)?.0)
     }
@@ -118,10 +127,23 @@ impl Dictionary {
     /// Like [`open`](Self::open), also returning the encoding the file was
     /// read in.
     pub(crate) fn open_detect(path: &Path, encoding: Option<Encoding>) -> Result<(Self, Encoding)> {
-        let bytes = crate::io::read_file(path)?;
-        let encoding = encoding::resolve(encoding, &bytes);
-        let dict = Self::parse(&encoding.decode(&bytes)).map_err(|e| e.with_path(path))?;
+        let (file, encoding) = read_dict_file(path, encoding)?;
+        let dict = match file {
+            DictFile::Static(dict) => dict,
+            DictFile::Text(text) => Self::parse(&text).map_err(|e| e.with_path(path))?,
+        };
         Ok((dict, encoding))
+    }
+
+    /// Read a static dictionary (sdict) from memory.
+    pub fn from_sdict(bytes: &[u8]) -> Result<Self> {
+        Ok(sdict::read(bytes)?.0)
+    }
+
+    /// Write this dictionary in cmigemo's static dictionary (sdict) format,
+    /// with UTF-8 text.
+    pub fn write_sdict<W: std::io::Write>(&self, writer: W) -> std::io::Result<()> {
+        sdict::write(self, writer)
     }
 
     /// Whether the dictionary has no entries.
@@ -158,8 +180,8 @@ impl Dictionary {
 
     fn visit(&self, id: usize, key: &mut String, f: &mut impl FnMut(&str, Words<'_>)) {
         let node = self.nodes[id];
-        if node.word_idx != NONE {
-            f(key, self.own_words(node.word_idx));
+        if let Some(word_idx) = node.word_idx {
+            f(key, self.own_words(word_idx));
         }
         for child in node.children() {
             key.push(self.nodes[child].ch);
@@ -169,8 +191,8 @@ impl Dictionary {
     }
 
     /// The words starting at `word_idx`, up to the empty word that ends them.
-    fn own_words(&self, word_idx: u32) -> Words<'_> {
-        let rest = &self.words[word_idx as usize..];
+    fn own_words(&self, word_idx: NonMaxU32) -> Words<'_> {
+        let rest = &self.words[word_idx.get() as usize..];
         if rest.starts_with('\0') {
             // An empty list, as an sdict may store: searching for `\0\0`
             // would run into the next node's words.
@@ -249,17 +271,18 @@ impl DictionaryBuilder {
         Ok(self)
     }
 
-    /// Add every entry of a migemo-dict text file. With `None`, the encoding
-    /// is detected from the contents.
+    /// Add every entry of a dictionary file (text or static). With `None`,
+    /// the encoding of a text file is detected from the contents.
     pub fn add_from_file(
         &mut self,
         path: impl AsRef<Path>,
         encoding: Option<Encoding>,
     ) -> Result<&mut Self> {
         let path = path.as_ref();
-        let bytes = crate::io::read_file(path)?;
-        let text = encoding::resolve(encoding, &bytes).decode(&bytes);
-        self.add_from_text(&text).map_err(|e| e.with_path(path))?;
+        match read_dict_file(path, encoding)?.0 {
+            DictFile::Static(dict) => self.add_dictionary(&dict),
+            DictFile::Text(text) => self.add_from_text(&text).map_err(|e| e.with_path(path))?,
+        };
         Ok(self)
     }
 
@@ -285,11 +308,13 @@ impl DictionaryBuilder {
             .iter()
             .map(|(_, words)| words.iter().map(|w| w.len() + 1).sum::<usize>() + 1)
             .sum();
+        // Offsets into the words must fit in a `NonMaxU32`.
+        assert!(words_len < u32::MAX as usize, "dictionary exceeds 4 GiB");
         let mut layout = Layout::new(words_len);
         layout.fill(0, &entries, 0);
         assert!(
-            layout.words.len() < NONE as usize && layout.nodes.len() < NONE as usize,
-            "dictionary exceeds 4 GiB"
+            layout.nodes.len() <= u32::MAX as usize,
+            "dictionary has too many nodes"
         );
         Dictionary {
             nodes: layout.nodes,
@@ -305,6 +330,30 @@ impl From<&Dictionary> for DictionaryBuilder {
         builder.add_dictionary(dict);
         builder
     }
+}
+
+/// A dictionary file, read and decoded but not yet parsed.
+enum DictFile {
+    /// A static dictionary, used with its own layout: loading it through
+    /// [`DictionaryBuilder`] would lay it out again for nothing.
+    Static(Dictionary),
+    /// migemo-dict text.
+    Text(String),
+}
+
+/// Read a dictionary file, text or static (detected by its `MGS1` header),
+/// and the encoding it was read in. `encoding` applies to text files and is
+/// detected with `None`; static dictionaries record their own. Shared by
+/// [`Dictionary::open`] and [`DictionaryBuilder::add_from_file`], which differ
+/// only in what they do with the result.
+fn read_dict_file(path: &Path, encoding: Option<Encoding>) -> Result<(DictFile, Encoding)> {
+    let bytes = crate::io::read_file(path)?;
+    if sdict::is_sdict(&bytes) {
+        let (dict, encoding) = sdict::read(&bytes).map_err(|e| e.with_path(path))?;
+        return Ok((DictFile::Static(dict), encoding));
+    }
+    let encoding = encoding::resolve(encoding, &bytes);
+    Ok((DictFile::Text(encoding.decode_owned(bytes)), encoding))
 }
 
 /// The parts of a [`Dictionary`] while [`DictionaryBuilder::build`] lays the
@@ -329,7 +378,7 @@ impl Layout {
                 ch: '\0',
                 start: 1,
                 end: 1,
-                word_idx: NONE,
+                word_idx: None,
             }],
             spans: vec![Span::default()],
             words: String::with_capacity(words_len),
@@ -343,7 +392,9 @@ impl Layout {
         let begin = self.words.len() as u32;
         let rest = match group.first() {
             Some((key, words)) if key.len() == depth => {
-                self.nodes[id].word_idx = begin;
+                let word_idx = NonMaxU32::new(begin);
+                debug_assert!(word_idx.is_some(), "build checks the words' size");
+                self.nodes[id].word_idx = word_idx;
                 for word in *words {
                     self.words.push_str(word);
                     self.words.push('\0');
@@ -377,7 +428,7 @@ impl Layout {
                 ch,
                 start: 0,
                 end: 0,
-                word_idx: NONE,
+                word_idx: None,
             });
             self.spans.push(Span::default());
         }
@@ -444,25 +495,25 @@ mod tests {
                     ch: '\0',
                     start: 1,
                     end: 3,
-                    word_idx: NONE,
+                    word_idx: None,
                 },
                 Node {
                     ch: 'a',
                     start: 3,
                     end: 3,
-                    word_idx: 0,
+                    word_idx: Some(NonMaxU32::ZERO),
                 },
                 Node {
                     ch: 'b',
                     start: 3,
                     end: 3,
-                    word_idx: 1,
+                    word_idx: Some(NonMaxU32::ONE),
                 },
             ],
             spans: vec![Span::new(0, 6), Span::new(0, 1), Span::new(1, 6)],
             words: "\0foo\0\0".to_owned(),
         };
-        assert!(d.own_words(0).next().is_none());
+        assert!(d.own_words(NonMaxU32::ZERO).next().is_none());
         assert_eq!(d.lookup("b").collect::<Vec<_>>(), ["foo"]);
     }
 
