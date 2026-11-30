@@ -12,7 +12,7 @@ use crate::syntax::{EscapeSet, Syntax};
 /// replaces them. So the result does not depend on insertion order.
 ///
 /// ```
-/// use rsmigemo::{PatternBuilder, Syntax};
+/// use migemo::{PatternBuilder, Syntax};
 ///
 /// let mut b = PatternBuilder::new();
 /// for w in ["赤ちゃん", "赤", "秋", "あか", "あき"] {

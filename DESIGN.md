@@ -87,7 +87,7 @@ No parser-combinator or argument-parser crate is used; see *Parsing* and *CLI*.
 ## Public API (sketch)
 
 ```rust
-use rsmigemo::{Migemo, Syntax, Encoding};
+use migemo::{Migemo, Syntax, Encoding};
 
 // The usual case: like migemo_open(). Text or sdict (sniffed by the MGS1
 // header). Loads the sibling *.dat files if present, else the built-in ones.

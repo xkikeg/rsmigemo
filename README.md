@@ -1,7 +1,8 @@
-# rsmigemo
+# migemo
 
 Generate regular expressions that match Japanese text from romaji queries.
-This is a Rust port of [C/Migemo](https://github.com/koron/cmigemo).
+This is a Rust port of [C/Migemo](https://github.com/koron/cmigemo),
+developed as rsmigemo and published as the `migemo` crate.
 
 ## License
 

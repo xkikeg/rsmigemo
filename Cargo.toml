@@ -1,9 +1,13 @@
 [package]
-name = "rsmigemo"
+name = "migemo"
 version = "0.1.0"
+authors = ["kikeg"]
 edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/xkikeg/rsmigemo"
+documentation = "https://docs.rs/migemo"
+readme = "README.md"
 description = "Generate regular expressions that match Japanese text from romaji queries (a Rust port of C/Migemo)"
 keywords = ["migemo", "japanese", "romaji", "regex", "search"]
 categories = ["text-processing", "internationalization"]
