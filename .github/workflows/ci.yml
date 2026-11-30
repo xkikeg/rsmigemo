@@ -113,7 +113,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}rsmigemo/
+      url: ${{ steps.deploy.outputs.page_url }}migemo/
     steps:
       - id: deploy
         uses: actions/deploy-pages@v5
