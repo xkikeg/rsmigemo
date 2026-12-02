@@ -10,7 +10,7 @@ unmaintained = "all"
 yanked = "deny"
 
 [licenses]
-# Dependencies must allow distributing rsmigemo as MIT OR Apache-2.0.
+# Dependencies must allow distributing rsmigemo under MIT.
 allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause"]
 confidence-threshold = 0.9
 unused-allowed-license = "allow"

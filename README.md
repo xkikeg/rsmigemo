@@ -6,5 +6,6 @@ developed as rsmigemo and published as the `migemo` crate.
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
-[MIT license](LICENSE-MIT), at your option.
+[MIT](LICENSE). Parts of the code and the conversion tables in `data/` are
+derived from C/Migemo by MURAOKA Taro, also under the MIT license; both
+copyrights are in `LICENSE`.
