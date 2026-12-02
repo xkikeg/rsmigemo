@@ -73,13 +73,16 @@ mod tests {
     #[test]
     fn missing_tab() {
         let err = entries("あか\t赤\nいか 烏賊\n").unwrap_err();
-        assert!(matches!(
-            err,
-            Error::Parse {
-                line: 2,
-                kind: ParseErrorKind::MissingTab,
-                ..
-            }
-        ));
+        assert!(
+            matches!(
+                err,
+                Error::Parse {
+                    line: 2,
+                    kind: ParseErrorKind::MissingTab,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
     }
 }

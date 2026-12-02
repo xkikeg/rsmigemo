@@ -300,11 +300,25 @@ mod tests {
     fn rejects_malformed() {
         let mut bytes = Vec::new();
         sample().write_sdict(&mut bytes).unwrap();
-        assert!(read(&bytes[..20]).is_err());
-        assert!(read(b"XXXX............").is_err());
+        let reason = |bytes: &[u8]| match read(bytes) {
+            Err(Error::InvalidSdict { reason, .. }) => reason,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(reason(&bytes[..HEADER_LEN - 1]), "truncated header");
+        assert_eq!(reason(&bytes[..20]), "truncated data");
+        assert_eq!(reason(b"XXXX............"), "missing MGS1 signature");
+
         let mut bad = bytes.clone();
         bad[HEADER_LEN + 4..HEADER_LEN + 8].copy_from_slice(&0u32.to_le_bytes()); // root.start = 0
-        assert!(read(&bad).is_err());
+        assert_eq!(reason(&bad), "child range out of bounds");
+
+        let no_nodes = sdict_bytes(&[], b"", ENCODING_UTF8);
+        assert_eq!(reason(&no_nodes), "no root node");
+
+        // The word offset points past the 3-byte word buffer.
+        let raw = [node('\0', 1, 2, None), node('a', 2, 2, Some(3))];
+        let past_end = sdict_bytes(&raw, b"x\0\0", ENCODING_UTF8);
+        assert_eq!(reason(&past_end), "word offset out of bounds");
     }
 
     /// Serialize raw nodes and a word buffer as an sdict.
@@ -364,7 +378,17 @@ mod tests {
 
     #[test]
     fn legacy_encoding_is_converted() {
-        // Re-encode a UTF-8 sdict as CP932, the way cmigemo would write it.
+        // Re-encode a UTF-8 sdict in each legacy encoding, the way cmigemo
+        // would write it.
+        for (legacy, id, encoding) in [
+            (encoding_rs::SHIFT_JIS, 1, Encoding::Cp932),
+            (encoding_rs::EUC_JP, 2, Encoding::EucJp),
+        ] {
+            legacy_round_trip(legacy, id, encoding);
+        }
+    }
+
+    fn legacy_round_trip(legacy: &'static encoding_rs::Encoding, id: u8, encoding: Encoding) {
         let d = sample();
         let mut raw: Vec<RawNode> = d
             .nodes
@@ -380,22 +404,22 @@ mod tests {
         for (i, n) in d.nodes.iter().enumerate() {
             if i > 0 {
                 let ch = n.ch.to_string();
-                let (b, _, _) = encoding_rs::SHIFT_JIS.encode(&ch);
+                let (b, _, _) = legacy.encode(&ch);
                 raw[i].code = b.iter().fold(0, |acc, &x| acc << 8 | x as u32);
             }
             if let Some(word_idx) = n.word_idx {
                 raw[i].word_idx = NonMaxU32::new(words.len() as u32);
                 for w in d.own_words(word_idx) {
-                    words.extend_from_slice(&encoding_rs::SHIFT_JIS.encode(w).0);
+                    words.extend_from_slice(&legacy.encode(w).0);
                     words.push(0);
                 }
                 words.push(0);
             }
         }
-        let (back, enc) = read(&sdict_bytes(&raw, &words, 1)).unwrap();
-        assert_eq!(enc, Encoding::Cp932);
+        let (back, enc) = read(&sdict_bytes(&raw, &words, id)).unwrap();
+        assert_eq!(enc, encoding);
         for p in ["あ", "あか", "い"] {
-            assert_eq!(sorted(&d, p), sorted(&back, p));
+            assert_eq!(sorted(&d, p), sorted(&back, p), "{encoding:?}");
         }
     }
 
