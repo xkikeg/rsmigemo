@@ -124,7 +124,7 @@ let p = migemo.query_with("aka", &Syntax::rust_regex());
 | `Dictionary`                 | `mtree` *and* `stree` (see below)                               |
 | `DictionaryBuilder`          | incremental `mtree_load`                                        |
 | `ConversionTable`            | `romaji` (used for all 4 tables)                                |
-| `PatternBuilder`             | `rxgen`                                                         |
+| `PatternBuilder` (internal)  | `rxgen`                                                         |
 | `Encoding`                   | `CHARSET_*`, `charset_detect_file`                              |
 | `Error`                      | `NULL` / 0 return codes                                         |
 

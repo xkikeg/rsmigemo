@@ -10,18 +10,11 @@ use crate::syntax::{EscapeSet, Syntax};
 /// A word that has an already-added word as a prefix is redundant for
 /// matching and is dropped. Likewise, adding a prefix of existing words
 /// replaces them. So the result does not depend on insertion order.
-///
-/// ```
-/// use migemo::{PatternBuilder, Syntax};
-///
-/// let mut b = PatternBuilder::new();
-/// for w in ["赤ちゃん", "赤", "秋", "あか", "あき"] {
-///     b.add(w);
-/// }
-/// assert_eq!(b.build(&Syntax::cmigemo()), "([秋赤]|あ[かき])");
-/// ```
+//
+// Crate-private for now: `Migemo::query_with` covers what users need, and
+// making it public later is not a breaking change.
 #[derive(Debug, Clone)]
-pub struct PatternBuilder {
+pub(crate) struct PatternBuilder {
     /// `nodes[0]` is the root. Every other node with no children is the end
     /// of a word; every node on the way to it has children.
     nodes: Vec<Node>,
@@ -65,28 +58,22 @@ impl NodeId {
     }
 }
 
-impl Default for PatternBuilder {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl PatternBuilder {
     /// An empty builder.
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         PatternBuilder {
             nodes: vec![Node::default()],
         }
     }
 
     /// Remove all words, keeping the allocation.
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.nodes.truncate(1);
         self.nodes[0].children.clear();
     }
 
     /// Whether no words are present.
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.nodes[0].children.is_empty()
     }
 
@@ -98,7 +85,7 @@ impl PatternBuilder {
     ///
     /// If the builder would hold more than `u32::MAX` nodes, one per
     /// character added.
-    pub fn add(&mut self, word: &str) {
+    pub(crate) fn add(&mut self, word: &str) {
         if word.is_empty() {
             return;
         }
@@ -133,14 +120,15 @@ impl PatternBuilder {
     }
 
     /// Write the pattern as a new string.
-    pub fn build(&self, syntax: &Syntax) -> String {
+    #[cfg(test)] // The crate appends with `write_to`.
+    pub(crate) fn build(&self, syntax: &Syntax) -> String {
         let mut out = String::new();
         self.write_to(&mut out, syntax);
         out
     }
 
     /// Append the pattern to `out`. Writes nothing if there are no words.
-    pub fn write_to(&self, out: &mut String, syntax: &Syntax) {
+    pub(crate) fn write_to(&self, out: &mut String, syntax: &Syntax) {
         if !self.is_empty() {
             self.write_level(out, syntax, 0);
         }
@@ -255,6 +243,17 @@ mod tests {
             b.add(w);
         }
         b.build(syntax)
+    }
+
+    #[test]
+    fn example() {
+        assert_eq!(
+            build(
+                &["赤ちゃん", "赤", "秋", "あか", "あき"],
+                &Syntax::cmigemo()
+            ),
+            "([秋赤]|あ[かき])"
+        );
     }
 
     #[test]
