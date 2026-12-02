@@ -56,7 +56,7 @@ mod tests {
     #[test]
     fn missing_file() {
         let err = read_file(Path::new("/nonexistent/rsmigemo-dict")).unwrap_err();
-        assert!(matches!(err, Error::Io { .. }), "{err}");
+        assert!(matches!(err, Error::Io { .. }), "{err:?}");
     }
 
     #[cfg(feature = "zstd")]
@@ -74,6 +74,9 @@ mod tests {
     fn zstd_needs_the_feature() {
         let f = TempFile::new("nofeature.zst", b"not really zstd");
         let err = read_file(&f.0).unwrap_err();
-        assert!(matches!(err, Error::UnsupportedCompression { .. }), "{err}");
+        assert!(
+            matches!(err, Error::UnsupportedCompression { .. }),
+            "{err:?}"
+        );
     }
 }

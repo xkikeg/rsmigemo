@@ -413,14 +413,17 @@ mod tests {
         }
         // Lenient loading keeps the entries before the bad line.
         let (t, err) = ConversionTable::parse_partial("i\tい\na\tx\ta\nu\tう\n");
-        assert!(matches!(
-            err,
-            Some(Error::Parse {
-                line: 2,
-                kind: ParseErrorKind::RemainNotShorter,
-                ..
-            })
-        ));
+        assert!(
+            matches!(
+                err,
+                Some(Error::Parse {
+                    line: 2,
+                    kind: ParseErrorKind::RemainNotShorter,
+                    ..
+                })
+            ),
+            "{err:?}"
+        );
         check(&t, "iau", &["いau"]);
     }
 
@@ -443,13 +446,16 @@ mod tests {
         let t = ConversionTable::parse("xx\ty\tz\r\nz\tZ").unwrap();
         check(&t, "xx", &["yZ"]);
         let err = ConversionTable::parse("a\tあ\nkey\n").unwrap_err();
-        assert!(matches!(
-            err,
-            Error::Parse {
-                line: 2,
-                kind: ParseErrorKind::MissingValue,
-                ..
-            }
-        ));
+        assert!(
+            matches!(
+                err,
+                Error::Parse {
+                    line: 2,
+                    kind: ParseErrorKind::MissingValue,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
     }
 }
