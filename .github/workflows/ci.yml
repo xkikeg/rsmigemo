@@ -116,10 +116,12 @@ jobs:
           --target-dir target/internal-doc
         env:
           RUSTDOCFLAGS: -D warnings --html-in-header ${{ github.workspace }}/.github/pages/internal-docs.html
-      - if: github.event_name == 'push'
-        run: cp .github/pages/index.html target/internal-doc/doc/
-      - if: github.event_name == 'push'
-        uses: actions/upload-pages-artifact@v5
+      # The site is built on every run, so a pull request catches a broken
+      # one; only the `pages` job, on main, deploys it.
+      - run: cp .github/pages/index.html target/internal-doc/doc/
+      # index.html redirects to the crate's page.
+      - run: test -f target/internal-doc/doc/migemo/index.html
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: target/internal-doc/doc
 
