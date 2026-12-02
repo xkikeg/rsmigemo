@@ -55,9 +55,9 @@ All the internal structures work on `char` and `str`.
 
 ```
 rsmigemo/
-├─ Cargo.toml            # lib + bin; features below; MIT OR Apache-2.0
-├─ LICENSE-MIT, LICENSE-APACHE
-├─ data/                 # the 4 *.dat tables copied from cmigemo (MIT, with LICENSE)
+├─ Cargo.toml            # lib + bin; features below; MIT
+├─ LICENSE               # MIT, with both copyrights
+├─ data/                 # the 4 *.dat tables copied from cmigemo (MIT)
 ├─ src/
 │  ├─ lib.rs             # re-exports; crate docs
 │  ├─ migemo.rs          # Migemo, MigemoBuilder, query pipeline
@@ -425,12 +425,12 @@ writes patterns to stdout in UTF-8.
 
 ## Licensing / data
 
-- rsmigemo is dual-licensed **MIT OR Apache-2.0** (`license = "MIT OR Apache-2.0"`
-  in `Cargo.toml`, with `LICENSE-MIT` and `LICENSE-APACHE` at the root).
-- The `.dat` tables and the ported algorithms come from cmigemo (MIT,
-  © MURAOKA Taro). MIT permits relicensing a derived work as long as the
-  original notice is kept, so cmigemo's notice is reproduced in
-  `LICENSE-MIT` and `data/LICENSE-cmigemo`, and the README credits it.
+- rsmigemo is licensed under **MIT** (`license = "MIT"` in `Cargo.toml`).
+- The `.dat` tables and the ported code come from cmigemo (MIT,
+  © MURAOKA Taro). The same MIT terms cover both, so `LICENSE` holds both
+  copyright lines over one permission notice, and the README credits it.
+  A dual MIT OR Apache-2.0 license would still leave the derived parts
+  under MIT, so it would add nothing for users.
 - `migemo-dict` comes from SKK-JISYO.L, which is **GPL**. It is not bundled
   or embedded. Users build it with cmigemo's pipeline or download it, and
   tests that need it are skipped when it is absent.
