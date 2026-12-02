@@ -42,5 +42,4 @@ pub use dict::{Dictionary, DictionaryBuilder, Words};
 pub use encoding::Encoding;
 pub use error::{Error, ParseErrorKind, Result};
 pub use migemo::{Migemo, MigemoBuilder};
-pub use pattern::PatternBuilder;
 pub use syntax::{EscapeSet, Syntax};
