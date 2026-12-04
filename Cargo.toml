@@ -1,7 +1,7 @@
 [package]
 name = "migemo"
-version = "0.1.0"
-authors = ["kikeg"]
+version = "0.2.0"
+authors = ["Katsuaki Ikegami"]
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
