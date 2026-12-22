@@ -15,7 +15,7 @@ use std::io;
 
 use nonmax::NonMaxU32;
 
-use super::{Dictionary, DictionaryBuilder, Node, Span};
+use super::{Dictionary, DictionaryBuilder, Node, Span, index};
 use crate::encoding::Encoding;
 use crate::error::{Error, Result};
 use crate::options::Strictness;
@@ -285,7 +285,7 @@ impl<'a> RawFile<'a> {
                     let end = buf[w..].windows(2).position(|p| p == [0, 0]);
                     w + end.ok_or(invalid("word list not terminated"))? + 2
                 };
-                extend(Span::new(w as u32, own_end as u32))?;
+                extend(Span::new(index(w), index(own_end)))?;
             }
             for child in node.children() {
                 extend(spans[child])?;
@@ -368,8 +368,8 @@ impl<'a> RawFile<'a> {
 pub(super) fn write<W: io::Write>(dict: &Dictionary, mut writer: W) -> io::Result<()> {
     let mut header = [0u8; HEADER_LEN];
     header[..4].copy_from_slice(MAGIC);
-    header[4..8].copy_from_slice(&(dict.nodes.len() as u32).to_le_bytes());
-    header[8..12].copy_from_slice(&(dict.words.len() as u32).to_le_bytes());
+    header[4..8].copy_from_slice(&index(dict.nodes.len()).to_le_bytes());
+    header[8..12].copy_from_slice(&index(dict.words.len()).to_le_bytes());
     header[12] = ENCODING_UTF8;
     writer.write_all(&header)?;
     // Nodes in chunks, so an unbuffered writer is not called per node.
@@ -447,8 +447,8 @@ mod tests {
     fn sdict_bytes(raw: &[RawNode], words: &[u8], encoding: u8) -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(MAGIC);
-        bytes.extend_from_slice(&(raw.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(&(words.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&index(raw.len()).to_le_bytes());
+        bytes.extend_from_slice(&index(words.len()).to_le_bytes());
         bytes.extend_from_slice(&[encoding, 0, 0, 0]);
         for n in raw {
             let word_idx = n.word_idx.map_or(NO_WORDS, u32::from);
@@ -672,10 +672,10 @@ mod tests {
             if i > 0 {
                 let ch = n.ch.to_string();
                 let (b, _, _) = legacy.encode(&ch);
-                raw[i].code = b.iter().fold(0, |acc, &x| acc << 8 | x as u32);
+                raw[i].code = b.iter().fold(0, |acc, &x| acc << 8 | u32::from(x));
             }
             if let Some(word_idx) = n.word_idx {
-                raw[i].word_idx = NonMaxU32::new(words.len() as u32);
+                raw[i].word_idx = NonMaxU32::new(index(words.len()));
                 for w in d.own_words(word_idx) {
                     words.extend_from_slice(&legacy.encode(w).0);
                     words.push(0);
